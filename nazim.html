@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Image → Ghibli-style Converter</title>
+  <style>
+    :root{--bg:#f7fafc;--card:#fff;--muted:#64748b;--accent:#7ccf9a}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    body{background:var(--bg);display:flex;align-items:flex-start;justify-content:center;padding:28px}
+    .app{width:1100px;max-width:95%;background:var(--card);border-radius:14px;box-shadow:0 12px 40px rgba(2,6,23,0.08);overflow:hidden}
+    header{display:flex;align-items:center;justify-content:space-between;padding:18px 22px;border-bottom:1px solid #edf2f7}
+    header h1{margin:0;font-size:18px;color:#0f172a}
+    main{display:flex;gap:18px;padding:18px}
+    .controls{width:360px;flex:0 0 360px}
+    .panel{background:#fbfdff;border-radius:10px;padding:14px;border:1px solid #e6eef6}
+    label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
+    input[type=file]{display:block;width:100%}
+    .row{display:flex;gap:10px;align-items:center}
+    .slider{width:100%}
+    button{background:linear-gradient(90deg,var(--accent),#6abfef);border:none;color:white;padding:10px 12px;border-radius:8px;cursor:pointer}
+    button[disabled]{opacity:0.6;cursor:default}
+    .preview{flex:1;min-height:520px;display:flex;align-items:center;justify-content:center}
+    canvas{max-width:100%;height:auto;border-radius:8px;display:block}
+    .meta{display:flex;gap:8px;margin-top:10px}
+    .small{font-size:13px;color:var(--muted)}
+    footer{padding:12px 18px;border-top:1px solid #edf2f7;display:flex;justify-content:space-between;align-items:center}
+    .controls .control-block{margin-bottom:12px}
+    .control-inline{display:flex;gap:8px;align-items:center}
+    .hint{font-size:12px;color:#94a3b8}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>Image → Ghibli-style Converter (client-side)</h1>
+      <div class="small">No API, runs fully in your browser</div>
+    </header>
+
+    <main>
+      <div class="controls">
+        <div class="panel">
+          <div style="margin-bottom:10px">
+            <label>Upload image</label>
+            <input id="file" type="file" accept="image/*">
+            <div class="hint">Use a photo up to ~6–8MB for best results. Processing is local.</div>
+          </div>
+
+          <div class="control-block">
+            <label>Ghibli Strength <span class="small" id="strengthVal">0.85</span></label>
+            <input id="strength" class="slider" type="range" min="0" max="1" step="0.01" value="0.85">
+            <div class="hint">Blend amount of stylization applied to the original</div>
+          </div>
+
+          <div class="control-block">
+            <label>Warmth <span class="small" id="warmthVal">0.08</span></label>
+            <input id="warmth" class="slider" type="range" min="-0.25" max="0.25" step="0.01" value="0.08">
+          </div>
+
+          <div class="control-block">
+            <label>Detail / Edge Strength <span class="small" id="edgeVal">0.9</span></label>
+            <input id="edge" class="slider" type="range" min="0" max="2" step="0.01" value="0.9">
+          </div>
+
+          <div class="control-block">
+            <label>Bloom (soft light) <span class="small" id="bloomVal">0.6</span></label>
+            <input id="bloom" class="slider" type="range" min="0" max="1" step="0.01" value="0.6">
+          </div>
+
+          <div class="control-block control-inline">
+            <input id="posterize" type="checkbox" checked>
+            <label style="margin:0">Posterize colors</label>
+          </div>
+
+          <div style="display:flex;gap:8px;margin-top:14px">
+            <button id="apply">Apply</button>
+            <button id="download" disabled>Download</button>
+            <button id="reset">Reset</button>
+          </div>
+
+          <div style="margin-top:12px" class="hint">Tip: increase 'Warmth' and 'Bloom' for classic golden-hour Ghibli tones.</div>
+        </div>
+      </div>
+
+      <div class="preview">
+        <div style="width:100%;text-align:center">
+          <div id="canvasWrap" class="panel" style="display:inline-block;padding:10px;">
+            <canvas id="canvas"></canvas>
+            <div class="meta">
+              <div class="small">Preview — click Apply after uploading</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <div class="small">Ghibli-style converter — all processing happens client-side</div>
+      <div class="small">Open the file in your browser to run</div>
+    </footer>
+  </div>
+
+  <script>
+    // Basic helpers and core pipeline
+    const fileInput = document.getElementById('file');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    let originalImage = null; // Image object
+
+    // controls
+    const strengthInput = document.getElementById('strength');
+    const warmthInput = document.getElementById('warmth');
+    const edgeInput = document.getElementById('edge');
+    const bloomInput = document.getElementById('bloom');
+    const posterizeInput = document.getElementById('posterize');
+    const applyBtn = document.getElementById('apply');
+    const downloadBtn = document.getElementById('download');
+    const resetBtn = document.getElementById('reset');
+
+    // value displays
+    const strengthVal = document.getElementById('strengthVal');
+    const warmthVal = document.getElementById('warmthVal');
+    const edgeVal = document.getElementById('edgeVal');
+    const bloomVal = document.getElementById('bloomVal');
+
+    function setValueDisplays(){
+      strengthVal.textContent = strengthInput.value;
+      warmthVal.textContent = warmthInput.value;
+      edgeVal.textContent = edgeInput.value;
+      bloomVal.textContent = bloomInput.value;
+    }
+    [strengthInput,warmthInput,edgeInput,bloomInput].forEach(inp=>inp.addEventListener('input',setValueDisplays));
+    setValueDisplays();
+
+    fileInput.addEventListener('change', async (e)=>{
+      const f = e.target.files && e.target.files[0];
+      if(!f) return;
+      const url = URL.createObjectURL(f);
+      const img = new Image();
+      img.onload = ()=>{
+        URL.revokeObjectURL(url);
+        originalImage = img;
+        fitCanvasToImage(img);
+        drawImageToCanvas(img);
+        downloadBtn.disabled = false;
+      };
+      img.src = url;
+    });
+
+    resetBtn.addEventListener('click', ()=>{
+      if(!originalImage) return;
+      fitCanvasToImage(originalImage);
+      drawImageToCanvas(originalImage);
+    });
+
+    downloadBtn.addEventListener('click', ()=>{
+      const link = document.createElement('a');
+      link.download = 'ghibli-style.png';
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    });
+
+    applyBtn.addEventListener('click', ()=>{
+      if(!originalImage) return alert('Please upload an image first');
+      applyGhibliStyle();
+    });
+
+    function fitCanvasToImage(img){
+      const maxW = 1400;
+      const maxH = 1000;
+      let w = img.naturalWidth;
+      let h = img.naturalHeight;
+      const ratio = Math.min(maxW/w, maxH/h, 1);
+      w = Math.round(w * ratio);
+      h = Math.round(h * ratio);
+      canvas.width = w;
+      canvas.height = h;
+    }
+
+    function drawImageToCanvas(img){
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(img,0,0,canvas.width,canvas.height);
+    }
+
+    // Processing pipeline — chain of transforms
+    async function applyGhibliStyle(){
+      const w = canvas.width, h = canvas.height;
+
+      // Step 0: draw original into base buffer
+      const base = createBuffer(w,h);
+      base.ctx.drawImage(originalImage,0,0,w,h);
+
+      // Step 1: color grade (warmth & saturation & contrast)
+      colorGrade(base.ctx, w, h, parseFloat(warmthInput.value), parseFloat(strengthInput.value));
+
+      // Step 2: posterize (optional)
+      if(posterizeInput.checked){
+        posterize(base.ctx, w, h, 6);
+      }
+
+      // Step 3: bloom/soft glow: blur bright areas and add with screen
+      const bloomAmount = parseFloat(bloomInput.value);
+      if(bloomAmount > 0.01){
+        const bloomBuf = createBuffer(Math.max(300, Math.floor(w*0.25)), Math.max(200, Math.floor(h*0.25)));
+        // downscale bright pass
+        downscaleBrightPass(base.ctx, bloomBuf.ctx, w, h, bloomBuf.canvas.width, bloomBuf.canvas.height);
+        // heavy blur using canvas filter (supported in modern browsers)
+        bloomBuf.ctx.filter = 'blur(10px)';
+        bloomBuf.ctx.drawImage(bloomBuf.canvas, 0, 0);
+        bloomBuf.ctx.filter = 'none';
+        // composite bloom back to base with screen-like blend
+        compositeScreenScaled(base.ctx, bloomBuf.canvas, w, h, bloomAmount);
+      }
+
+      // Step 4: edge enhancement / sketch overlay
+      const edgeStrength = parseFloat(edgeInput.value);
+      if(edgeStrength > 0.02){
+        const edgeBuf = createBuffer(w,h);
+        const imageData = base.ctx.getImageData(0,0,w,h);
+        const edges = sobelEdge(imageData);
+        // draw edges to temporary buffer
+        const ed = edgeBuf.ctx.createImageData(w,h);
+        for(let i=0;i<edges.length;i++){
+          const v = Math.min(255, Math.floor(edges[i]*edgeStrength));
+          ed.data[i*4+0] = v;
+          ed.data[i*4+1] = v;
+          ed.data[i*4+2] = v;
+          ed.data[i*4+3] = 255;
+        }
+        edgeBuf.ctx.putImageData(ed,0,0);
+        // soften and blend multiply
+        edgeBuf.ctx.globalCompositeOperation='multiply';
+        edgeBuf.ctx.filter='blur(1px)';
+        edgeBuf.ctx.drawImage(edgeBuf.canvas,0,0);
+        edgeBuf.ctx.filter='none';
+        // draw onto base with reduced opacity
+        base.ctx.globalAlpha = 0.55;
+        base.ctx.drawImage(edgeBuf.canvas,0,0);
+        base.ctx.globalAlpha = 1.0;
+      }
+
+      // Step 5: vignette + subtle grain
+      applyVignette(base.ctx, w, h, 0.4 * parseFloat(strengthInput.value));
+      applyGrain(base.ctx, w, h, 0.03 * parseFloat(strengthInput.value));
+
+      // Final: write base to visible canvas
+      ctx.clearRect(0,0,w,h);
+      ctx.drawImage(base.canvas,0,0);
+
+      // small color dodge with original controlled by strength
+      const finalBlend = parseFloat(strengthInput.value);
+      if(finalBlend < 0.999){
+        // blend original and styled
+        const styled = ctx.getImageData(0,0,w,h);
+        ctx.clearRect(0,0,w,h);
+        // draw: original * (1 - finalBlend) + styled * finalBlend
+        const orig = createBuffer(w,h);
+        orig.ctx.drawImage(originalImage,0,0,w,h);
+        const odata = orig.ctx.getImageData(0,0,w,h);
+        const sdata = styled;
+        const out = ctx.createImageData(w,h);
+        for(let i=0;i<odata.data.length;i+=4){
+          out.data[i]   = Math.round(odata.data[i]   * (1-finalBlend) + sdata.data[i]   * finalBlend);
+          out.data[i+1] = Math.round(odata.data[i+1] * (1-finalBlend) + sdata.data[i+1] * finalBlend);
+          out.data[i+2] = Math.round(odata.data[i+2] * (1-finalBlend) + sdata.data[i+2] * finalBlend);
+          out.data[i+3] = 255;
+        }
+        ctx.putImageData(out,0,0);
+      }
+
+      // enable download
+      downloadBtn.disabled = false;
+    }
+
+    // Utility: create an offscreen buffer
+    function createBuffer(w,h){
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      return {canvas:c, ctx:c.getContext('2d')};
+    }
+
+    // Color grade: warmth shift (towards orange) and saturation + contrast
+    function colorGrade(cctx,w,h,warmth,strength){
+      const id = cctx.getImageData(0,0,w,h);
+      const d = id.data;
+      // precompute warm shift vector
+      const warmR = 1 + warmth * 1.6 * strength;
+      const warmG = 1 + warmth * 0.9 * strength;
+      const warmB = 1 - warmth * 0.9 * strength;
+      // adjust sat and contrast
+      const satMul = 1 + 0.45 * strength; // saturation multiplier
+      const contrast = 1.05 + 0.3*strength; // contrast multiplier
+      const intercept = 128*(1-contrast);
+
+      for(let i=0;i<d.length;i+=4){
+        // convert to linear-ish RGB for manipulation
+        let r = d[i], g = d[i+1], b = d[i+2];
+        // warmth
+        r = r * warmR;
+        g = g * warmG;
+        b = b * warmB;
+        // saturation via simple lerp to gray
+        const gray = 0.2989*r + 0.5870*g + 0.1140*b;
+        r = gray + (r - gray) * satMul;
+        g = gray + (g - gray) * satMul;
+        b = gray + (b - gray) * satMul;
+        // contrast
+        r = r * contrast + intercept;
+        g = g * contrast + intercept;
+        b = b * contrast + intercept;
+        d[i]=clamp(r,0,255); d[i+1]=clamp(g,0,255); d[i+2]=clamp(b,0,255);
+      }
+      cctx.putImageData(id,0,0);
+    }
+
+    function clamp(x,a,b){return x<a?a:(x>b?b:x)}
+
+    // Posterize — reduce color steps
+    function posterize(cctx,w,h,levels){
+      const id = cctx.getImageData(0,0,w,h);
+      const d = id.data;
+      for(let i=0;i<d.length;i+=4){
+        d[i]   = Math.round(d[i]/255*(levels-1))/ (levels-1) * 255;
+        d[i+1] = Math.round(d[i+1]/255*(levels-1))/ (levels-1) * 255;
+        d[i+2] = Math.round(d[i+2]/255*(levels-1))/ (levels-1) * 255;
+      }
+      cctx.putImageData(id,0,0);
+    }
+
+    // Downscale bright-pass for bloom
+    function downscaleBrightPass(srcCtx, dstCtx, sw, sh, dw, dh){
+      // create intermediate to extract bright parts
+      const id = srcCtx.getImageData(0,0,sw,sh);
+      const d = id.data;
+      // compute brightness per pixel and write strong bright pixels
+      const tmp = dstCtx.createImageData(dw,dh);
+      // naive: downscale by sampling
+      const sx = sw/dw, sy = sh/dh;
+      for(let y=0;y<dh;y++){
+        for(let x=0;x<dw;x++){
+          const sx0 = Math.floor(x*sx), sy0 = Math.floor(y*sy);
+          const si = (sy0*sw + sx0)*4;
+          const r = d[si], g = d[si+1], b = d[si+2];
+          const lum = 0.2126*r + 0.7152*g + 0.0722*b;
+          const outIdx = (y*dw + x)*4;
+          if(lum > 160){
+            tmp.data[outIdx] = r;
+            tmp.data[outIdx+1] = g;
+            tmp.data[outIdx+2] = b;
+            tmp.data[outIdx+3] = 255;
+          } else {
+            tmp.data[outIdx] = tmp.data[outIdx+1] = tmp.data[outIdx+2] = 0;
+            tmp.data[outIdx+3] = 255;
+          }
+        }
+      }
+      dstCtx.putImageData(tmp,0,0);
+    }
+
+    // Composite screen blend but with scaling
+    function compositeScreenScaled(destCtx, srcCanvas, dw, dh, amount){
+      // draw scaled src to dest on top using 'lighter' composite for brightening
+      destCtx.save();
+      destCtx.globalAlpha = amount;
+      destCtx.globalCompositeOperation = 'lighter';
+      destCtx.drawImage(srcCanvas,0,0,dw,dh);
+      destCtx.globalCompositeOperation = 'source-over';
+      destCtx.restore();
+    }
+
+    // Sobel edges (returns array of magnitudes 0..255)
+    function sobelEdge(imageData){
+      const w = imageData.width, h = imageData.height;
+      const src = imageData.data;
+      const gx = [-1,0,1,-2,0,2,-1,0,1];
+      const gy = [-1,-2,-1,0,0,0,1,2,1];
+      const out = new Float32Array(w*h);
+      let idx=0;
+      for(let y=0;y<h;y++){
+        for(let x=0;x<w;x++){
+          let sumX=0,sumY=0;
+          for(let ky=-1;ky<=1;ky++){
+            for(let kx=-1;kx<=1;kx++){
+              const sx = clamp(x+kx,0,w-1), sy = clamp(y+ky,0,h-1);
+              const sIdx = (sy*w + sx)*4;
+              const r = src[sIdx], g = src[sIdx+1], b = src[sIdx+2];
+              const lum = 0.299*r + 0.587*g + 0.114*b;
+              const kIdx = (ky+1)*3 + (kx+1);
+              sumX += lum * gx[kIdx];
+              sumY += lum * gy[kIdx];
+            }
+          }
+          const mag = Math.sqrt(sumX*sumX + sumY*sumY);
+          out[idx++] = mag;
+        }
+      }
+      // normalize to 0..255
+      let max=0; for(let i=0;i<out.length;i++) if(out[i]>max) max=out[i];
+      if(max<=0) max=1;
+      for(let i=0;i<out.length;i++){ out[i] = (out[i]/max)*255; }
+      return out;
+    }
+
+    // Vignette
+    function applyVignette(cctx,w,h,strength){
+      const g = cctx.createRadialGradient(w/2,h/2,Math.min(w,h)*0.2,w/2,h/2,Math.max(w,h));
+      g.addColorStop(0,'rgba(0,0,0,0)');
+      g.addColorStop(1,`rgba(0,0,0,${0.6*strength})`);
+      cctx.save();
+      cctx.globalCompositeOperation='multiply';
+      cctx.fillStyle = g;
+      cctx.fillRect(0,0,w,h);
+      cctx.restore();
+    }
+
+    // Grain/noise
+    function applyGrain(cctx,w,h,amount){
+      const img = cctx.getImageData(0,0,w,h);
+      const d = img.data;
+      for(let i=0;i<d.length;i+=4){
+        const n = (Math.random()*2 -1) * 255 * amount;
+        d[i] = clamp(d[i] + n, 0, 255);
+        d[i+1] = clamp(d[i+1] + n*0.7, 0, 255);
+        d[i+2] = clamp(d[i+2] + n*0.6, 0, 255);
+      }
+      cctx.putImageData(img,0,0);
+    }
+
+    // small helper to test pipeline quickly
+    (function initPlaceholder(){
+      // set a placeholder background on canvas
+      const pw = 900, ph = 560;
+      canvas.width = 900; canvas.height = 560;
+      ctx.fillStyle = '#e6f7ef'; ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.fillStyle = '#cbeee0'; ctx.fillRect(0,canvas.height*0.6,canvas.width,canvas.height*0.4);
+      ctx.fillStyle = '#9ad7b6'; ctx.globalAlpha = 0.6; ctx.fillRect(0,canvas.height*0.65,canvas.width,120); ctx.globalAlpha = 1;
+      ctx.fillStyle = '#fff'; ctx.font = '18px system-ui'; ctx.fillText('Upload an image and click Apply to convert to Ghibli-style',20,40);
+    })();
+
+  </script>
+</body>
+</html>
